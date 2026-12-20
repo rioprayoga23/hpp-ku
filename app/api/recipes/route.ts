@@ -210,6 +210,8 @@ async function syncDependentRecipes(
           name: sourceName,
           updatedAt: source.updated_at,
         });
+        const hasValidSourceCost =
+          sourceHpp !== null && Number.isFinite(sourceHpp);
         const nextItem = {
           ...item,
           sourceRecipeId: source.id,
@@ -217,14 +219,8 @@ async function syncDependentRecipes(
           sourceRecipeName: sourceName,
           sourceRecipeUpdatedAt: source.updated_at,
           sourceRecipeData: cloneJson(sourceMenu),
-          recipeCost:
-            sourceHpp !== null && Number.isFinite(sourceHpp)
-              ? sourceHpp
-              : item.recipeCost,
-          price:
-            sourceHpp !== null && Number.isFinite(sourceHpp)
-              ? sourceHpp
-              : item.price,
+          recipeCost: hasValidSourceCost ? sourceHpp : null,
+          price: hasValidSourceCost ? sourceHpp : null,
         };
         if (JSON.stringify(nextItem) !== JSON.stringify(item)) touched = true;
         return nextItem;

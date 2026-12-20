@@ -461,10 +461,11 @@ export function syncRecipeItems(menu, savedRecipes) {
     const isIdDifferent = newSourceId && item.sourceRecipeId !== newSourceId;
     const isNameDifferent =
       item.name !== sourceName || item.sourceRecipeName !== sourceName;
-    const isCostDifferent =
-      sourceCost !== null &&
-      Number.isFinite(sourceCost) &&
-      (item.recipeCost !== sourceCost || item.price !== sourceCost);
+    const hasValidSourceCost =
+      sourceCost !== null && Number.isFinite(sourceCost);
+    const isCostDifferent = hasValidSourceCost
+      ? item.recipeCost !== sourceCost || item.price !== sourceCost
+      : item.recipeCost !== null || item.price !== null;
     const isUpdatedAtDifferent =
       newUpdatedAt && item.sourceRecipeUpdatedAt !== newUpdatedAt;
     const isDataDifferent =
@@ -485,14 +486,8 @@ export function syncRecipeItems(menu, savedRecipes) {
         sourceRecipeName: sourceName,
         sourceRecipeUpdatedAt: newUpdatedAt,
         sourceRecipeData: newSourceData,
-        recipeCost:
-          sourceCost !== null && Number.isFinite(sourceCost)
-            ? sourceCost
-            : item.recipeCost,
-        price:
-          sourceCost !== null && Number.isFinite(sourceCost)
-            ? sourceCost
-            : item.price,
+        recipeCost: hasValidSourceCost ? sourceCost : null,
+        price: hasValidSourceCost ? sourceCost : null,
       };
     }
 
