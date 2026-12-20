@@ -53,14 +53,23 @@ function detailKindOptions(item) {
   ];
 }
 
-function RecipeDetailItem({ item, savedRecipes, depth = 0, trail = [] }) {
+function RecipeDetailItem({
+  item,
+  savedRecipes,
+  sourceRecipeId,
+  onChange,
+  onRecipeChange,
+  depth = 0,
+  trail = [],
+}) {
   const result = ingredientCost(item);
   const isRecipe = item.kind === 'recipe';
   const saved = isRecipe ? findMatchingRecipe(item, savedRecipes) : null;
-  const displayName = saved?.name || item.sourceRecipeName || item.name;
+  const displayName =
+    saved?.name || (isRecipe ? item.sourceRecipeName : item.name) || '';
   const sourceKey = String(item.sourceRecipeId || item.id || displayName);
   const nestedSource = isRecipe ? sourceMenuFor(item, savedRecipes) : null;
-  const nestedItems = nestedSource?.items.filter((child) => child.active) || [];
+  const nestedItems = nestedSource?.items || [];
   const canShowNested = nestedItems.length > 0 && !trail.includes(sourceKey);
   return (
     <>
@@ -73,10 +82,19 @@ function RecipeDetailItem({ item, savedRecipes, depth = 0, trail = [] }) {
               <input
                 className="input input-bordered"
                 id={fieldId}
-                value={displayName || '(tanpa nama)'}
-                disabled
-                readOnly
+                value={displayName || ''}
+                onChange={(event) =>
+                  item.kind === 'recipe' && item.sourceRecipeId
+                    ? onRecipeChange?.(item.sourceRecipeId, {
+                        name: event.target.value,
+                      })
+                    : onChange(sourceRecipeId, item.id, {
+                        name: event.target.value,
+                        sourceRecipeName: event.target.value,
+                      })
+                }
                 aria-label={`Komponen resep ${displayName || 'tersimpan'}`}
+                placeholder="Nama komponen"
               />
             )}
           </Field>
@@ -84,7 +102,7 @@ function RecipeDetailItem({ item, savedRecipes, depth = 0, trail = [] }) {
             <Choice
               value={item.kind}
               options={detailKindOptions(item)}
-              disabled
+              onChange={(kind) => onChange(sourceRecipeId, item.id, { kind })}
               label={`Jenis ${displayName || 'komponen resep'}`}
             />
             <label className="switch-label">
@@ -92,8 +110,11 @@ function RecipeDetailItem({ item, savedRecipes, depth = 0, trail = [] }) {
                 className="toggle toggle-primary"
                 type="checkbox"
                 checked={item.active !== false}
-                disabled
-                readOnly
+                onChange={(event) =>
+                  onChange(sourceRecipeId, item.id, {
+                    active: event.target.checked,
+                  })
+                }
                 aria-label={`${item.active === false ? 'Nonaktif' : 'Aktif'} ${displayName || 'komponen resep'}`}
               />
               <span>{item.active === false ? 'Nonaktif' : 'Aktif'}</span>
@@ -106,7 +127,13 @@ function RecipeDetailItem({ item, savedRecipes, depth = 0, trail = [] }) {
               id={fieldId}
               money
               value={item.price}
-              disabled
+              disabled={isRecipe}
+              onChange={(price) =>
+                onChange(sourceRecipeId, item.id, {
+                  price,
+                  ...(item.kind === 'recipe' ? { recipeCost: price } : {}),
+                })
+              }
               label={`Harga beli ${displayName || 'komponen resep'}`}
             />
           )}
@@ -117,13 +144,17 @@ function RecipeDetailItem({ item, savedRecipes, depth = 0, trail = [] }) {
               <NumberInput
                 id={fieldId}
                 value={item.packQty}
-                disabled
+                onChange={(packQty) =>
+                  onChange(sourceRecipeId, item.id, { packQty })
+                }
                 label={`Isi kemasan ${displayName || 'komponen resep'}`}
               />
               <Choice
                 value={item.packUnit}
                 options={units}
-                disabled
+                onChange={(packUnit) =>
+                  onChange(sourceRecipeId, item.id, { packUnit })
+                }
                 label={`Satuan kemasan ${displayName || 'komponen resep'}`}
               />
             </div>
@@ -135,13 +166,17 @@ function RecipeDetailItem({ item, savedRecipes, depth = 0, trail = [] }) {
               <NumberInput
                 id={fieldId}
                 value={item.usage}
-                disabled
+                onChange={(usage) =>
+                  onChange(sourceRecipeId, item.id, { usage })
+                }
                 label={`Pemakaian ${displayName || 'komponen resep'}`}
               />
               <Choice
                 value={item.usageUnit}
                 options={units}
-                disabled
+                onChange={(usageUnit) =>
+                  onChange(sourceRecipeId, item.id, { usageUnit })
+                }
                 label={`Satuan pemakaian ${displayName || 'komponen resep'}`}
               />
             </div>
@@ -160,6 +195,9 @@ function RecipeDetailItem({ item, savedRecipes, depth = 0, trail = [] }) {
               key={`${sourceKey}-${child.id}`}
               item={child}
               savedRecipes={savedRecipes}
+              sourceRecipeId={nestedSource.id}
+              onChange={onChange}
+              onRecipeChange={onRecipeChange}
               depth={depth + 1}
               trail={[...trail, sourceKey]}
             />
@@ -170,10 +208,10 @@ function RecipeDetailItem({ item, savedRecipes, depth = 0, trail = [] }) {
   );
 }
 
-function RecipeDetails({ item, savedRecipes }) {
+function RecipeDetails({ item, savedRecipes, onChange, onRecipeChange }) {
   const [open, setOpen] = useState(false);
   const source = sourceMenuFor(item, savedRecipes);
-  const detailItems = source?.items.filter((child) => child.active) || [];
+  const detailItems = source?.items || [];
   if (!detailItems.length) return null;
   const saved = findMatchingRecipe(item, savedRecipes);
   const label =
@@ -204,6 +242,9 @@ function RecipeDetails({ item, savedRecipes }) {
               key={child.id}
               item={child}
               savedRecipes={savedRecipes}
+              sourceRecipeId={source.id}
+              onChange={onChange}
+              onRecipeChange={onRecipeChange}
               trail={[String(item.sourceRecipeId || item.id || label)]}
             />
           ))}
@@ -213,7 +254,16 @@ function RecipeDetails({ item, savedRecipes }) {
   );
 }
 
-function IngredientRow({ item, index, cups, update, remove, savedRecipes }) {
+function IngredientRow({
+  item,
+  index,
+  cups,
+  update,
+  remove,
+  savedRecipes,
+  onSourceRecipeChange,
+  onSourceItemChange,
+}) {
   const [expanded, setExpanded] = useState(index === 0);
   const result = ingredientCost(item);
   const isRecipe = item.kind === 'recipe';
@@ -260,9 +310,14 @@ function IngredientRow({ item, index, cups, update, remove, savedRecipes }) {
                       className="input input-bordered"
                       id={fieldId}
                       value={displayName}
-                      disabled
-                      readOnly
+                      onChange={(event) =>
+                        onSourceRecipeChange?.(
+                          item.sourceRecipeId || saved?.id,
+                          { name: event.target.value }
+                        )
+                      }
                       aria-label={`Resep tersimpan ${displayName || index + 1}`}
+                      placeholder="Nama resep"
                     />
                   )}
                 </Field>
@@ -280,7 +335,12 @@ function IngredientRow({ item, index, cups, update, remove, savedRecipes }) {
                 </label>
               </div>
             </div>
-            <RecipeDetails item={item} savedRecipes={savedRecipes} />
+            <RecipeDetails
+              item={item}
+              savedRecipes={savedRecipes}
+              onChange={onSourceItemChange}
+              onRecipeChange={onSourceRecipeChange}
+            />
           </>
         ) : (
           <>
@@ -415,6 +475,8 @@ export default function Ingredients({
   savedRecipes = [],
   currentRecipeId,
   onIncludeRecipe,
+  onSourceRecipeChange,
+  onSourceItemChange,
 }) {
   const [includeOpen, setIncludeOpen] = useState(false);
   const update = (index, patch) =>
@@ -463,6 +525,8 @@ export default function Ingredients({
             update={(patch) => update(index, patch)}
             remove={() => remove(index)}
             savedRecipes={savedRecipes}
+            onSourceRecipeChange={onSourceRecipeChange}
+            onSourceItemChange={onSourceItemChange}
           />
         ))}
       </div>

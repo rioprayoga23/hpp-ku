@@ -85,6 +85,7 @@ export default function App() {
   const [categoryFilter, setCategoryFilter] = useState('');
   const [categoryDialogOpen, setCategoryDialogOpen] = useState(false);
   const touched = useRef(false);
+  const pendingSourceRecipes = useRef(new Map());
   const result = useMemo(() => calculate(draft), [draft]);
   const dirty = signature(draft) !== savedSignature;
   const canCopy =
@@ -142,6 +143,105 @@ export default function App() {
         : {}
     );
   }
+  function recipeRowFromMenu(menu, prior = {}) {
+    return {
+      ...prior,
+      id: menu.id,
+      name: menu.name,
+      data: menu,
+      updated_at: prior.updated_at ?? menu.updatedAt ?? null,
+    };
+  }
+  function applySourceRecipeUpdate(sourceId, nextMenu) {
+    pendingSourceRecipes.current.set(sourceId, nextMenu);
+    const updateList = (current) => {
+      const existing = current.find((recipe) => recipe.id === sourceId);
+      const next = existing
+        ? current.map((recipe) =>
+            recipe.id === sourceId
+              ? recipeRowFromMenu(nextMenu, recipe)
+              : recipe
+          )
+        : [...current, recipeRowFromMenu(nextMenu)];
+      return syncAllRecipes(next);
+    };
+    setRecipes(updateList);
+    setDraft((current) => {
+      if (current.id === sourceId) return nextMenu;
+      return syncRecipeItems(current, [recipeRowFromMenu(nextMenu)]);
+    });
+    touched.current = true;
+  }
+  function editSourceRecipe(sourceId, patch) {
+    if (!sourceId) return;
+    const source = recipes.find((recipe) => recipe.id === sourceId);
+    if (!source) {
+      toast.error('Resep sumber tidak ditemukan. Muat ulang daftar resep.');
+      return;
+    }
+    const current = normalizeMenu({
+      ...(source.data || {}),
+      id: source.id,
+      name: source.name,
+      updatedAt: source.updated_at,
+    });
+    const next = normalizeMenu({ ...current, ...patch, id: source.id });
+    applySourceRecipeUpdate(source.id, next);
+  }
+  function editSourceRecipeItem(sourceId, itemId, patch) {
+    if (!sourceId || !itemId) return;
+    const source = recipes.find((recipe) => recipe.id === sourceId);
+    if (!source) {
+      toast.error('Resep sumber tidak ditemukan. Muat ulang daftar resep.');
+      return;
+    }
+    const current = normalizeMenu({
+      ...(source.data || {}),
+      id: source.id,
+      name: source.name,
+      updatedAt: source.updated_at,
+    });
+    const item = current.items.find((entry) => entry.id === itemId);
+    if (!item) return;
+    const next = {
+      ...current,
+      items: current.items.map((entry) =>
+        entry.id === itemId ? { ...entry, ...patch } : entry
+      ),
+    };
+    applySourceRecipeUpdate(source.id, normalizeMenu(next));
+  }
+  function updateSavedRecipeList(current, saved) {
+    const next = current.some((recipe) => recipe.id === saved.id)
+      ? current.map((recipe) => (recipe.id === saved.id ? saved : recipe))
+      : [saved, ...current];
+    return syncAllRecipes(next);
+  }
+  function mergePendingSourceRecipes(current) {
+    let next = current;
+    for (const [sourceId, menu] of pendingSourceRecipes.current.entries()) {
+      const existing = next.find((recipe) => recipe.id === sourceId);
+      next = existing
+        ? next.map((recipe) =>
+            recipe.id === sourceId ? recipeRowFromMenu(menu, recipe) : recipe
+          )
+        : [...next, recipeRowFromMenu(menu)];
+    }
+    return syncAllRecipes(next);
+  }
+  async function savePendingSourceRecipes(excludeId, currentRecipes) {
+    let nextRecipes = currentRecipes;
+    const entries = Array.from(pendingSourceRecipes.current.entries());
+    for (const [sourceId, menu] of entries) {
+      if (sourceId === excludeId) continue;
+      const saved = await saveRecipe(menu);
+      if (pendingSourceRecipes.current.get(sourceId) === menu) {
+        pendingSourceRecipes.current.delete(sourceId);
+      }
+      nextRecipes = updateSavedRecipeList(nextRecipes, saved);
+    }
+    return nextRecipes;
+  }
   async function logout() {
     await fetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
     router.replace('/login');
@@ -150,7 +250,7 @@ export default function App() {
     setLoading(true);
     try {
       const rawItems = await listRecipes();
-      const items = syncAllRecipes(rawItems);
+      const items = mergePendingSourceRecipes(rawItems);
       setRecipes(items);
       setConnectionIssue('');
 
@@ -231,19 +331,22 @@ export default function App() {
       return toast.error(
         'Jumlah cup harus bilangan bulat antara 1 dan 100.000.'
       );
-    const syncedSnapshot = syncRecipeItems(structuredClone(draft), recipes);
     setSaving(true);
     try {
+      let workingRecipes = await savePendingSourceRecipes(draft.id, recipes);
+      const syncedSnapshot = syncRecipeItems(
+        structuredClone(draft),
+        workingRecipes
+      );
       const saved = await saveRecipe(syncedSnapshot);
+      pendingSourceRecipes.current.delete(saved.id);
       const menu = normalizeMenu({
         ...saved.data,
         id: saved.id,
         updatedAt: saved.updated_at,
       });
-      setRecipes((items) => [
-        saved,
-        ...items.filter((item) => item.id !== saved.id),
-      ]);
+      workingRecipes = updateSavedRecipeList(workingRecipes, saved);
+      setRecipes(workingRecipes);
       setDraft((current) =>
         current.id === syncedSnapshot.id
           ? { ...current, ...menu, id: saved.id, updatedAt: saved.updated_at }
@@ -265,6 +368,7 @@ export default function App() {
   }
   function openRecipe(recipe) {
     const open = () => {
+      pendingSourceRecipes.current.clear();
       const normalized = normalizeMenu({
         ...recipe.data,
         id: recipe.id,
@@ -287,6 +391,7 @@ export default function App() {
   }
   function newRecipe() {
     const create = () => {
+      pendingSourceRecipes.current.clear();
       touched.current = true;
       setDraft(freshMenu());
       setSavedSignature('');
@@ -432,15 +537,16 @@ export default function App() {
     const performDuplicate = async () => {
       setSaving(true);
       try {
+        let workingRecipes = await savePendingSourceRecipes(null, recipes);
         const sourceData =
           draft.id === recipe.id ? draft : recipe.data || recipe;
         const normalized = syncRecipeItems(
           normalizeMenu(sourceData),
-          recipes
+          workingRecipes
         );
 
         const existingNames = new Set(
-          recipes.map((r) => String(r.name || '').trim().toLowerCase())
+          workingRecipes.map((r) => String(r.name || '').trim().toLowerCase())
         );
         const baseName = String(
           recipe.name || normalized.name || 'Resep'
@@ -478,10 +584,8 @@ export default function App() {
           updatedAt: saved.updated_at,
         });
 
-        setRecipes((items) => [
-          saved,
-          ...items.filter((item) => item.id !== saved.id),
-        ]);
+        workingRecipes = updateSavedRecipeList(workingRecipes, saved);
+        setRecipes(workingRecipes);
         touched.current = true;
         setDraft(menu);
         setSavedSignature(signature(menu));
@@ -886,6 +990,8 @@ export default function App() {
               savedRecipes={recipes}
               currentRecipeId={draft.id}
               onIncludeRecipe={includeSavedRecipe}
+              onSourceRecipeChange={editSourceRecipe}
+              onSourceItemChange={editSourceRecipeItem}
               onChange={(items) =>
                 update((menu) => ({
                   items:
